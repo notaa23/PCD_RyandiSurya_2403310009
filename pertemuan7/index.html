@@ -1,0 +1,204 @@
+<!-- Nama : Ryandi Surya -->
+<!-- NIM : 2403310009 -->
+<!-- Kelas : IF-A Sore -->
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mean & Median Filter</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        margin: 20px;
+      }
+      .channel-container {
+        display: flex;
+        gap: 10px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+      .channel-block {
+        text-align: center;
+      }
+      canvas {
+        border: 1px solid #000;
+        margin-top: 5px;
+      }
+      #resolution {
+        margin-top: 10px;
+      }
+      button {
+        margin-top: 5px;
+        margin-right: 5px;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      #metrics {
+        margin-top: 10px;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <h3>Mean & Median Filter</h3>
+    <canvas id="gambar" width="300" height="300"></canvas><br />
+    <input type="file" id="file1" accept=".jpg,.jpeg,.png,.bmp" /><br />
+    <div id="resolution"></div>
+    <button id="meanBtn" onclick="applyMeanFilter()" disabled>
+      Mean Filter
+    </button>
+    <button id="medianBtn" onclick="applyMedianFilter()" disabled>
+      Median Filter
+    </button>
+    <div id="metrics"></div>
+    <div id="channels" class="channel-container"></div>
+    <script>
+      let originalImage = null;
+      let width = 0,
+        height = 0;
+      document.getElementById("file1").addEventListener("change", function () {
+        loadImage(this, "gambar");
+      });
+      function loadImage(fileInput, canvasId) {
+        const file = fileInput.files[0];
+        if (!file) return;
+        const canvas = document.getElementById(canvasId);
+        const ctx = canvas.getContext("2d");
+        const img = new Image();
+        img.onload = function () {
+          canvas.width = img.width;
+          canvas.height = img.height;
+          width = img.width;
+          height = img.height;
+          ctx.drawImage(img, 0, 0);
+          originalImage = img;
+          document.getElementById("meanBtn").disabled = false;
+          document.getElementById("medianBtn").disabled = false;
+          document.getElementById("resolution").textContent =
+            `Resolution: ${img.width} x ${img.height}`;
+
+          clearChannels();
+          document.getElementById("metrics").innerHTML = "";
+        };
+        img.src = URL.createObjectURL(file);
+      }
+      function clearChannels() {
+        document.getElementById("channels").innerHTML = "";
+      }
+      function createChannelCanvas(label, imgData) {
+        const container = document.getElementById("channels");
+        const block = document.createElement("div");
+        block.className = "channel-block";
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.putImageData(imgData, 0, 0);
+        const caption = document.createElement("p");
+        caption.textContent = label;
+        block.appendChild(canvas);
+        block.appendChild(caption);
+        container.appendChild(block);
+      }
+      function calculateMSE_PSNR(originalData, filteredData) {
+        let mse = 0;
+        const n = width * height;
+        for (let i = 0; i < n * 4; i += 4) {
+          const dr = originalData[i] - filteredData[i];
+          const dg = originalData[i + 1] - filteredData[i + 1];
+          const db = originalData[i + 2] - filteredData[i + 2];
+          mse += (dr * dr + dg * dg + db * db) / 3;
+        }
+        mse /= n;
+        const psnr = 10 * Math.log10((255 * 255) / mse);
+        return { mse: mse.toFixed(2), psnr: psnr.toFixed(2) };
+      }
+      function applyMeanFilter() {
+        if (!originalImage) return;
+        clearChannels();
+        const canvas = document.getElementById("gambar");
+        const ctx = canvas.getContext("2d");
+        const imgData = ctx.getImageData(0, 0, width, height);
+        const newImgData = ctx.createImageData(width, height);
+        const kernelSize = 3;
+        const offset = Math.floor(kernelSize / 2);
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            let r = 0,
+              g = 0,
+              b = 0,
+              count = 0;
+            for (let ky = -offset; ky <= offset; ky++) {
+              for (let kx = -offset; kx <= offset; kx++) {
+                const px = x + kx;
+                const py = y + ky;
+                if (px >= 0 && px < width && py >= 0 && py < height) {
+                  const i = (py * width + px) * 4;
+                  r += imgData.data[i];
+                  g += imgData.data[i + 1];
+                  b += imgData.data[i + 2];
+                  count++;
+                }
+              }
+            }
+            const i = (y * width + x) * 4;
+            newImgData.data[i] = Math.round(r / count);
+            newImgData.data[i + 1] = Math.round(g / count);
+            newImgData.data[i + 2] = Math.round(b / count);
+            newImgData.data[i + 3] = 255;
+          }
+        }
+        createChannelCanvas("Mean Filter", newImgData);
+        const metrics = calculateMSE_PSNR(imgData.data, newImgData.data);
+        document.getElementById("metrics").innerHTML = `MSE:
+
+${metrics.mse}, PSNR: ${metrics.psnr} dB`;
+      }
+      function applyMedianFilter() {
+        if (!originalImage) return;
+        clearChannels();
+        const canvas = document.getElementById("gambar");
+        const ctx = canvas.getContext("2d");
+        const imgData = ctx.getImageData(0, 0, width, height);
+        const newImgData = ctx.createImageData(width, height);
+        const kernelSize = 3;
+        const offset = Math.floor(kernelSize / 2);
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const rVals = [],
+              gVals = [],
+              bVals = [];
+            for (let ky = -offset; ky <= offset; ky++) {
+              for (let kx = -offset; kx <= offset; kx++) {
+                const px = x + kx;
+                const py = y + ky;
+                if (px >= 0 && px < width && py >= 0 && py < height) {
+                  const i = (py * width + px) * 4;
+                  rVals.push(imgData.data[i]);
+                  gVals.push(imgData.data[i + 1]);
+                  bVals.push(imgData.data[i + 2]);
+                }
+              }
+            }
+            rVals.sort((a, b) => a - b);
+            gVals.sort((a, b) => a - b);
+            bVals.sort((a, b) => a - b);
+            const mid = Math.floor(rVals.length / 2);
+            const i = (y * width + x) * 4;
+            newImgData.data[i] = rVals[mid];
+            newImgData.data[i + 1] = gVals[mid];
+            newImgData.data[i + 2] = bVals[mid];
+            newImgData.data[i + 3] = 255;
+          }
+        }
+        createChannelCanvas("Median Filter", newImgData);
+        const metrics = calculateMSE_PSNR(imgData.data, newImgData.data);
+        document.getElementById("metrics").innerHTML = `MSE:
+
+${metrics.mse}, PSNR: ${metrics.psnr} dB`;
+      }
+    </script>
+  </body>
+</html>
