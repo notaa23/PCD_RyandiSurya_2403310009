@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Segmentasi Citra — Thresholding</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        margin: 20px;
+      }
+      .channel-container {
+        display: flex;
+        gap: 10px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+      .channel-block {
+        text-align: center;
+      }
+      canvas {
+        border: 1px solid #000;
+        margin-top: 5px;
+      }
+      button {
+        margin-top: 5px;
+        margin-right: 5px;
+      }
+      input[type="number"] {
+        width: 70px;
+      }
+      fieldset {
+        margin-top: 10px;
+        max-width: 720px;
+      }
+      legend {
+        font-weight: bold;
+      }
+      .hint {
+        color: #555;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <h3>Segmentasi Citra — Thresholding</h3>
+    <p class="hint">Ryandi Surya - 2403310009 - IF-A Sore</p>
+    <canvas id="gambar" width="300" height="300"></canvas><br />
+    <input type="file" id="file1" accept=".jpg,.jpeg,.png,.bmp" /><br />
+    <div id="resolution"></div>
+
+    <fieldset>
+      <legend>Thresholding Global Otomatis</legend>
+      <button id="iterBtn" disabled onclick="applyIterative()">
+        Iterative (Isodata)
+      </button>
+    </fieldset>
+
+    <fieldset>
+      <legend>Thresholding Lokal (Adaptif)</legend>
+      Window: <input type="number" id="winSize" value="15" min="3" step="2" /> k
+      Niblack: <input type="number" id="niblackK" value="-0.2" step="0.05" /> k
+      Sauvola: <input type="number" id="sauvolaK" value="0.5" step="0.05" /> R
+      Sauvola: <input type="number" id="sauvolaR" value="128" min="1" /><br />
+      <button id="niblackBtn" disabled onclick="applyNiblack()">Niblack</button>
+      <button id="sauvolaBtn" disabled onclick="applySauvola()">Sauvola</button>
+    </fieldset>
+
+    <div id="channels" class="channel-container"></div>
+
+    <script>
+      const canvas = document.getElementById("gambar");
+      const ctx = canvas.getContext("2d");
+
+      let width = 0,
+        height = 0;
+      let originalImageData = null;
+
+      document.getElementById("file1").addEventListener("change", function () {
+        loadImage(this, "gambar");
+      });
+
+      function loadImage(fileInput, canvasId) {
+        const file = fileInput.files[0];
+        if (!file) return;
+        const cv = document.getElementById(canvasId);
+        const c = cv.getContext("2d");
+        const img = new Image();
+        img.onload = function () {
+          cv.width = img.width;
+          cv.height = img.height;
+          width = img.width;
+          height = img.height;
+          c.drawImage(img, 0, 0);
+          originalImageData = c.getImageData(0, 0, width, height);
+          enableButtons();
+          document.getElementById("resolution").textContent =
+            `Resolution: ${width} x ${height}`;
+        };
+        img.src = URL.createObjectURL(file);
+      }
+
+      function enableButtons() {
+        ["iterBtn", "niblackBtn", "sauvolaBtn"].forEach((id) => {
+          document.getElementById(id).disabled = false;
+        });
+      }
+
+      function clearChannels() {
+        document.getElementById("channels").innerHTML = "";
+      }
+
+      function showResult(label, imgData) {
+        const container = document.getElementById("channels");
+        const block = document.createElement("div");
+        block.className = "channel-block";
+        const cv = document.createElement("canvas");
+        cv.width = width;
+        cv.height = height;
+        cv.getContext("2d").putImageData(imgData, 0, 0);
+        const caption = document.createElement("p");
+        caption.textContent = label;
+        block.appendChild(cv);
+        block.appendChild(caption);
+        container.appendChild(block);
+      }
+
+      function toGrayscale(data) {
+        const gray = new Uint8ClampedArray(width * height);
+        for (let i = 0; i < data.length; i += 4) {
+          gray[i / 4] =
+            0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        }
+        return gray;
+      }
+
+      function binaryToImage(bin) {
+        const out = new ImageData(width, height);
+        for (let i = 0; i < bin.length; i++) {
+          const v = bin[i] ? 255 : 0;
+          out.data[i * 4] = out.data[i * 4 + 1] = out.data[i * 4 + 2] = v;
+          out.data[i * 4 + 3] = 255;
+        }
+        return out;
+      }
+
+      function thresholdToImage(gray, T) {
+        const bin = new Uint8Array(gray.length);
+        for (let i = 0; i < gray.length; i++) bin[i] = gray[i] < T ? 1 : 0;
+        return binaryToImage(bin);
+      }
+
+      function integralImages(gray) {
+        const w1 = width + 1;
+        const S = new Float64Array(w1 * (height + 1));
+        const Q = new Float64Array(w1 * (height + 1));
+        for (let y = 1; y <= height; y++) {
+          let rs = 0,
+            rq = 0;
+          for (let x = 1; x <= width; x++) {
+            const v = gray[(y - 1) * width + (x - 1)];
+            rs += v;
+            rq += v * v;
+            S[y * w1 + x] = S[(y - 1) * w1 + x] + rs;
+            Q[y * w1 + x] = Q[(y - 1) * w1 + x] + rq;
+          }
+        }
+        return { S, Q };
+      }
+
+      function boxSum(II, x0, y0, x1, y1) {
+        const w1 = width + 1;
+        return (
+          II[(y1 + 1) * w1 + (x1 + 1)] -
+          II[y0 * w1 + (x1 + 1)] -
+          II[(y1 + 1) * w1 + x0] +
+          II[y0 * w1 + x0]
+        );
+      }
+
+      function localStats(II, x, y, r) {
+        const x0 = Math.max(0, x - r),
+          x1 = Math.min(width - 1, x + r);
+        const y0 = Math.max(0, y - r),
+          y1 = Math.min(height - 1, y + r);
+        const n = (x1 - x0 + 1) * (y1 - y0 + 1);
+        const s = boxSum(II.S, x0, y0, x1, y1);
+        const q = boxSum(II.Q, x0, y0, x1, y1);
+        const mean = s / n;
+        const std = Math.sqrt(Math.max(0, q / n - mean * mean));
+        return { mean, std };
+      }
+
+      function readWin() {
+        let w = parseInt(document.getElementById("winSize").value) || 15;
+        if (w % 2 === 0) w++;
+        return Math.max(3, w);
+      }
+
+      function applyIterative() {
+        clearChannels();
+        const gray = toGrayscale(originalImageData.data);
+        let T = 0;
+        for (let i = 0; i < gray.length; i++) T += gray[i];
+        T /= gray.length;
+
+        let iter = 0,
+          prev = 0;
+        do {
+          let s1 = 0,
+            n1 = 0,
+            s2 = 0,
+            n2 = 0;
+          for (let i = 0; i < gray.length; i++) {
+            if (gray[i] < T) {
+              s1 += gray[i];
+              n1++;
+            } else {
+              s2 += gray[i];
+              n2++;
+            }
+          }
+          prev = T;
+          const m1 = n1 ? s1 / n1 : T;
+          const m2 = n2 ? s2 / n2 : T;
+          T = (m1 + m2) / 2;
+          iter++;
+        } while (Math.abs(T - prev) > 0.5 && iter < 100);
+
+        const Tv = Math.round(T);
+        showResult(
+          `Iterative T = ${Tv} (${iter} iterasi)`,
+          thresholdToImage(gray, Tv),
+        );
+      }
+
+      function applyNiblack() {
+        clearChannels();
+        const gray = toGrayscale(originalImageData.data);
+        const k = parseFloat(document.getElementById("niblackK").value);
+        const win = readWin();
+        const r = Math.floor(win / 2);
+        const II = integralImages(gray);
+        const bin = new Uint8Array(gray.length);
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const { mean, std } = localStats(II, x, y, r);
+            const T = mean + k * std;
+            const p = y * width + x;
+            bin[p] = gray[p] < T ? 1 : 0;
+          }
+        }
+        showResult(`Niblack (window ${win}, k ${k})`, binaryToImage(bin));
+      }
+
+      function applySauvola() {
+        clearChannels();
+        const gray = toGrayscale(originalImageData.data);
+        const k = parseFloat(document.getElementById("sauvolaK").value);
+        const R = parseFloat(document.getElementById("sauvolaR").value) || 128;
+        const win = readWin();
+        const r = Math.floor(win / 2);
+        const II = integralImages(gray);
+        const bin = new Uint8Array(gray.length);
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const { mean, std } = localStats(II, x, y, r);
+            const T = mean * (1 + k * (std / R - 1));
+            const p = y * width + x;
+            bin[p] = gray[p] < T ? 1 : 0;
+          }
+        }
+        showResult(`Sauvola (window ${win}, k ${k})`, binaryToImage(bin));
+      }
+    </script>
+  </body>
+</html>
