@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <title>
+      Edge Detection - Sobel / Prewitt / Roberts / Central Difference
+    </title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        margin: 20px;
+      }
+      .channel-container {
+        display: flex;
+        gap: 10px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+      .channel-block {
+        text-align: center;
+      }
+      canvas {
+        border: 1px solid #000;
+        margin-top: 5px;
+        max-width: 300px;
+        height: auto;
+      }
+      #resolution {
+        margin-top: 10px;
+      }
+      button {
+        margin-top: 5px;
+        margin-right: 5px;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+    </style>
+  </head>
+  <body>
+    <h3>Edge Detection - Sobel, Prewitt, Roberts, Central Difference</h3>
+    <p>Ryandi Surya - 2403310009 - IF-A Sore</p>
+    <canvas id="gambar" width="300" height="300"></canvas><br />
+    <input type="file" id="file1" accept=".jpg,.jpeg,.png,.bmp" /><br />
+    <div id="resolution"></div>
+    <button id="sobelBtn" onclick="applySobel()" disabled>Sobel</button>
+    <button id="prewittBtn" onclick="applyPrewitt()" disabled>Prewitt</button>
+    <button id="robertsBtn" onclick="applyRoberts()" disabled>Roberts</button>
+    <button id="centralBtn" onclick="applyCentralDifference()" disabled>
+      Central Difference
+    </button>
+    <div id="channels" class="channel-container"></div>
+    <script>
+      let originalImage = null;
+      let width = 0,
+        height = 0;
+      document.getElementById("file1").addEventListener("change", function () {
+        loadImage(this, "gambar");
+      });
+      function loadImage(fileInput, canvasId) {
+        const file = fileInput.files[0];
+        if (!file) return;
+        const canvas = document.getElementById(canvasId);
+        const ctx = canvas.getContext("2d");
+        const img = new Image();
+        img.onload = function () {
+          canvas.width = img.width;
+          canvas.height = img.height;
+          width = img.width;
+          height = img.height;
+          ctx.drawImage(img, 0, 0);
+          originalImage = img;
+          document.getElementById("sobelBtn").disabled = false;
+          document.getElementById("prewittBtn").disabled = false;
+          document.getElementById("robertsBtn").disabled = false;
+          document.getElementById("centralBtn").disabled = false;
+          document.getElementById("resolution").textContent =
+            `Resolution: ${img.width} x ${img.height}`;
+
+          clearChannels();
+        };
+        img.src = URL.createObjectURL(file);
+      }
+      function clearChannels() {
+        document.getElementById("channels").innerHTML = "";
+      }
+      function createChannelCanvas(label, imgData) {
+        const container = document.getElementById("channels");
+        const block = document.createElement("div");
+        block.className = "channel-block";
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.putImageData(imgData, 0, 0);
+        const caption = document.createElement("p");
+        caption.textContent = label;
+        block.appendChild(canvas);
+        block.appendChild(caption);
+        container.appendChild(block);
+      }
+      // Convert image to grayscale float array (0..255)
+      function getGrayscaleArray(imgData) {
+        const gray = new Float32Array(width * height);
+        for (let i = 0, j = 0; i < imgData.data.length; i += 4, j++) {
+          // standard luminance
+          const r = imgData.data[i];
+          const g = imgData.data[i + 1];
+          const b = imgData.data[i + 2];
+          gray[j] = 0.299 * r + 0.587 * g + 0.114 * b;
+        }
+        return gray;
+      }
+      function applyEdgeFilter(name, gxKernel, gyKernel, kW, kH) {
+        if (!originalImage) return;
+        clearChannels();
+        const canvas = document.getElementById("gambar");
+        const ctx = canvas.getContext("2d");
+        const src = ctx.getImageData(0, 0, width, height);
+        const gray = getGrayscaleArray(src);
+        const gxData = new Float32Array(width * height);
+        const gyData = new Float32Array(width * height);
+        const magData = new Float32Array(width * height);
+        const kxOffset = Math.floor(kW / 2);
+        const kyOffset = Math.floor(kH / 2);
+        let maxVal = 0;
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            let gx = 0.0,
+              gy = 0.0;
+            for (let ky = 0; ky < kH; ky++) {
+              for (let kx = 0; kx < kW; kx++) {
+                const px = x + (kx - kxOffset);
+                const py = y + (ky - kyOffset);
+                if (px >= 0 && px < width && py >= 0 && py < height) {
+                  const kval = gray[py * width + px];
+                  gx += gxKernel[ky][kx] * kval;
+                  gy += gyKernel[ky][kx] * kval;
+                }
+              }
+            }
+            const idx = y * width + x;
+            gxData[idx] = gx;
+            gyData[idx] = gy;
+            const mag = Math.hypot(gx, gy);
+            magData[idx] = mag;
+            if (Math.abs(gx) > maxVal) maxVal = Math.abs(gx);
+            if (Math.abs(gy) > maxVal) maxVal = Math.abs(gy);
+            if (mag > maxVal) maxVal = mag;
+          }
+        }
+        // scale to 0..255 for visualization (no thresholding)
+        const scale = maxVal > 0 ? 255 / maxVal : 1;
+        const gxImage = ctx.createImageData(width, height);
+        const gyImage = ctx.createImageData(width, height);
+        const magImage = ctx.createImageData(width, height);
+        for (let i = 0, j = 0; j < width * height; i += 4, j++) {
+          const vx = Math.abs(gxData[j]) * scale;
+          const vy = Math.abs(gyData[j]) * scale;
+          const vm = magData[j] * scale;
+          const cx = Math.round(Math.max(0, Math.min(255, vx)));
+          const cy = Math.round(Math.max(0, Math.min(255, vy)));
+          const cm = Math.round(Math.max(0, Math.min(255, vm)));
+          gxImage.data[i] = cx;
+          gxImage.data[i + 1] = cx;
+          gxImage.data[i + 2] = cx;
+          gxImage.data[i + 3] = 255;
+          gyImage.data[i] = cy;
+          gyImage.data[i + 1] = cy;
+          gyImage.data[i + 2] = cy;
+          gyImage.data[i + 3] = 255;
+          magImage.data[i] = cm;
+          magImage.data[i + 1] = cm;
+          magImage.data[i + 2] = cm;
+          magImage.data[i + 3] = 255;
+        }
+        createChannelCanvas(`${name} - X direction`, gxImage);
+        createChannelCanvas(`${name} - Y direction`, gyImage);
+        createChannelCanvas(`${name} - Gradient magnitude`, magImage);
+      }
+      function applySobel() {
+        const gx = [
+          [-1, 0, 1],
+          [-2, 0, 2],
+          [-1, 0, 1],
+        ];
+        const gy = [
+          [-1, -2, -1],
+          [0, 0, 0],
+          [1, 2, 1],
+        ];
+        applyEdgeFilter("Sobel", gx, gy, 3, 3);
+      }
+      function applyPrewitt() {
+        const gx = [
+          [-1, 0, 1],
+          [-1, 0, 1],
+          [-1, 0, 1],
+        ];
+        const gy = [
+          [-1, -1, -1],
+          [0, 0, 0],
+          [1, 1, 1],
+        ];
+        applyEdgeFilter("Prewitt", gx, gy, 3, 3);
+      }
+      function applyRoberts() {
+        // Roberts cross operator (2x2)
+        // Gx = [ [1, 0], [0, -1] ]
+        // Gy = [ [0, 1], [-1, 0] ]
+        const gx = [
+          [1, 0],
+          [0, -1],
+        ];
+        const gy = [
+          [0, 1],
+          [-1, 0],
+        ];
+        applyEdgeFilter("Roberts", gx, gy, 2, 2);
+      }
+      function applyCentralDifference() {
+        // Central difference (first derivative)
+        // Gx = f(x+1) - f(x-1)  -> perubahan intensitas horizontal
+        // Gy = f(y+1) - f(y-1)  -> perubahan intensitas vertikal
+        // Tanpa smoothing, jadi gradien paling murni (lebih berisik dari Sobel)
+        const gx = [
+          [0, 0, 0],
+          [-1, 0, 1],
+          [0, 0, 0],
+        ];
+        const gy = [
+          [0, -1, 0],
+          [0, 0, 0],
+          [0, 1, 0],
+        ];
+        applyEdgeFilter("Central Difference", gx, gy, 3, 3);
+      }
+    </script>
+  </body>
+</html>
