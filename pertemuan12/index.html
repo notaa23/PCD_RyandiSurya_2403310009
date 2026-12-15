@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Edge-Based Segmentation (Canny) & K-Means Clustering</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        margin: 20px;
+      }
+      .channel-container {
+        display: flex;
+        gap: 10px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+      .channel-block {
+        text-align: center;
+      }
+      canvas {
+        border: 1px solid #000;
+        margin-top: 5px;
+        max-width: 300px;
+        height: auto;
+      }
+      #resolution {
+        margin-top: 10px;
+      }
+      button {
+        margin-top: 5px;
+        margin-right: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <h3>Edge-Based Segmentation (Canny) & K-Means Clustering</h3>
+    <canvas id="gambar" width="300" height="300"></canvas><br />
+    <input type="file" id="file1" accept=".jpg,.jpeg,.png,.bmp" /><br />
+    <div id="resolution"></div>
+    <button id="cannyBtn" onclick="applyCanny()" disabled>
+      Metode Canny (Edge Segmentation)
+    </button>
+
+    <button id="kmeansBtn" onclick="applyKMeans()" disabled>
+      Segmentasi K- Means
+    </button>
+
+    <div id="channels" class="channel-container"></div>
+    <script>
+      let originalImage = null;
+      let width = 0, height = 0;
+      document.getElementById("file1").addEventListener("change", function
+      () { loadImage(this, "gambar"); });
+      function loadImage(fileInput, canvasId) {
+      const file = fileInput.files[0];
+      if (!file) return;
+      const canvas = document.getElementById(canvasId);
+      const ctx = canvas.getContext("2d");
+      const img = new Image();
+      img.onload = function () {
+      canvas.width = img.width;
+      canvas.height = img.height;
+      width = img.width;
+      height = img.height;
+      ctx.drawImage(img, 0, 0);
+      originalImage = img;
+      document.getElementById("cannyBtn").disabled = false;
+      document.getElementById("kmeansBtn").disabled = false;
+      document.getElementById("resolution").textContent =
+
+      `Resolution: ${img.width} x ${img.height}`;
+
+      clearChannels();
+      };
+      img.src = URL.createObjectURL(file);
+      }
+      function clearChannels() {
+      document.getElementById("channels").innerHTML = ""; }
+      function createChannelCanvas(label, imgData) {
+      const container = document.getElementById("channels");
+      const block = document.createElement("div");
+      block.className = "channel-block";
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.putImageData(imgData, 0, 0);
+      const caption = document.createElement("p");
+      caption.textContent = label;
+      block.appendChild(canvas);
+      block.appendChild(caption);
+      container.appendChild(block);
+      }
+      // Grayscale
+      function getGrayscaleArray(imgData) {
+      const gray = new Float32Array(width * height);
+      for (let i = 0, j = 0; i < imgData.data.length; i += 4, j++) {
+      const r = imgData.data[i];
+      const g = imgData.data[i + 1];
+      const b = imgData.data[i + 2];
+      gray[j] = 0.299 * r + 0.587 * g + 0.114 * b;
+      }
+      return gray;
+      }
+      // Gaussian blur
+      function gaussianBlur(gray, sigma = 1.0) {
+      const kernelSize = 5;
+      const kernel = [];
+      const half = Math.floor(kernelSize / 2);
+      const sigma2 = sigma * sigma;
+      let sum = 0;
+      for (let y = -half; y <= half; y++) {
+      for (let x = -half; x <= half; x++) {
+      const val = Math.exp(-(x * x + y * y) / (2 * sigma2));
+      kernel.push(val);
+      sum += val;
+      }
+      }
+      kernel.forEach((v, i) => kernel[i] = v / sum);
+      const out = new Float32Array(width * height);
+      for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+      let acc = 0;
+      for (let ky = -half; ky <= half; ky++) {
+      for (let kx = -half; kx <= half; kx++) {
+      const px = Math.min(width - 1, Math.max(0, x +
+
+      kx));
+
+      const py = Math.min(height - 1, Math.max(0, y +
+
+      ky));
+
+      acc += gray[py * width + px] * kernel[(ky + half)
+
+      * kernelSize + (kx + half)];
+      }
+      }
+      out[y * width + x] = acc;
+      }
+      }
+      return out;
+      }
+      // ===============================
+      // CANNY (untuk edge-based segmentation)
+      // ===============================
+      function applyCanny() {
+      if (!originalImage) return;
+      clearChannels();
+      const canvas = document.getElementById("gambar");
+      const ctx = canvas.getContext("2d");
+      const src = ctx.getImageData(0, 0, width, height);
+      let gray = getGrayscaleArray(src);
+      let smooth = gaussianBlur(gray, 1.2);
+      const gxK = [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]];
+      const gyK = [[-1, -2, -1], [0, 0, 0], [1, 2, 1]];
+      let G = new Float32Array(width * height);
+      let direction = new Float32Array(width * height);
+      for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+      let gx = 0, gy = 0;
+      for (let ky = -1; ky <= 1; ky++) {
+      for (let kx = -1; kx <= 1; kx++) {
+      const val = smooth[(y + ky) * width + (x + kx)];
+      gx += gxK[ky + 1][kx + 1] * val;
+      gy += gyK[ky + 1][kx + 1] * val;
+      }
+      }
+      const idx = y * width + x;
+      G[idx] = Math.hypot(gx, gy);
+      direction[idx] = Math.atan2(gy, gx);
+      }
+      }
+      let nms = new Float32Array(width * height);
+      for (let i = 0; i < nms.length; i++) nms[i] = 0;
+      for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+      const idx = y * width + x;
+      const angle = direction[idx] * 180 / Math.PI;
+      let q = 255, r = 255;
+      if ((angle > -22.5 && angle <= 22.5) || angle > 157.5 ||
+
+      angle <= -157.5) { q = G[idx + 1]; r = G[idx - 1]; }
+
+      else if ((angle > 22.5 && angle <= 67.5) || (angle > -
+      157.5 && angle <= -112.5)) { q = G[idx + width + 1]; r = G[idx - width - 1]; }
+      else if ((angle > 67.5 && angle <= 112.5) || (angle > -
+      112.5 && angle <= -67.5)) { q = G[idx + width]; r = G[idx - width]; }
+      else { q = G[idx + width - 1]; r = G[idx - width + 1]; }
+      if (G[idx] >= q && G[idx] >= r) nms[idx] = G[idx];
+      }
+      }
+      let out = ctx.createImageData(width, height);
+      for (let i = 0; i < width * height; i++) {
+      const v = nms[i] > 40 ? 255 : 0;
+      out.data[i * 4] = v;
+      out.data[i * 4 + 1] = v;
+      out.data[i * 4 + 2] = v;
+      out.data[i * 4 + 3] = 255;
+      }
+      createChannelCanvas("Canny Edge Segmentation", out);
+      }
+      // ===============================
+      // K-MEANS CLUSTERING SEGMENTATION
+      // ===============================
+      function applyKMeans() {
+      if (!originalImage) return;
+      clearChannels();
+      const canvas = document.getElementById("gambar");
+      const ctx = canvas.getContext("2d");
+      const src = ctx.getImageData(0, 0, width, height);
+      let data = [];
+      for (let i = 0; i < src.data.length; i += 4) {
+      data.push([src.data[i], src.data[i + 1], src.data[i + 2]]); // RGB
+      }
+      const K = 3; // jumlah cluster
+      let centroids = [];
+      for (let i = 0; i < K; i++)
+
+      centroids.push(data[Math.floor(Math.random() * data.length)].slice());
+
+      let labels = new Array(data.length);
+      let changed = true;
+      function distance(a, b) { return Math.sqrt((a[0] - b[0]) ** 2 +
+
+      (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2); }
+
+      while (changed) {
+      changed = false;
+      for (let i = 0; i < data.length; i++) {
+      let minDist = Infinity;
+      let label = 0;
+      for (let c = 0; c < K; c++) {
+      const d = distance(data[i], centroids[c]);
+      if (d < minDist) { minDist = d; label = c; }
+      }
+      if (labels[i] !== label) { labels[i] = label; changed =
+
+      true; }
+
+      }
+      let sums = Array.from({ length: K }, () => [0, 0, 0]);
+      let counts = Array.from({ length: K }, () => 0);
+      for (let i = 0; i < data.length; i++) {
+      const l = labels[i];
+      sums[l][0] += data[i][0];
+      sums[l][1] += data[i][1];
+      sums[l][2] += data[i][2];
+      counts[l]++;
+      }
+      for (let c = 0; c < K; c++) {
+      if (counts[c] > 0) {
+      centroids[c] = [sums[c][0] / counts[c], sums[c][1] /
+
+      counts[c], sums[c][2] / counts[c]];
+
+      }
+      }
+      } // akhir while (changed)
+      let out = ctx.createImageData(width, height);
+      for (let i = 0; i < data.length; i++) {
+      const c = centroids[labels[i]];
+      out.data[i * 4] = c[0];
+      out.data[i * 4 + 1] = c[1];
+      out.data[i * 4 + 2] = c[2];
+      out.data[i * 4 + 3] = 255;
+      }
+      createChannelCanvas("K-Means Segmentation", out);
+      } // akhir applyKMeans
+    </script>
+  </body>
+</html>
