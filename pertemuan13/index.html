@@ -1,0 +1,315 @@
+<!-- Nama   : Ryandi Surya -->
+<!-- NIM    : 2403310009 -->
+<!-- Kelas  : IF-A Sore -->
+
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Ekstraksi Fitur Citra</title>
+
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        margin: 20px;
+        line-height: 1.5;
+      }
+
+      h3 {
+        margin-bottom: 10px;
+      }
+
+      canvas {
+        border: 1px solid #000;
+        margin: 10px 0;
+        max-width: 300px;
+        display: block;
+      }
+
+      input,
+      button {
+        margin-top: 5px;
+      }
+
+      table {
+        border-collapse: collapse;
+        margin-top: 15px;
+        min-width: 300px;
+      }
+
+      th,
+      td {
+        border: 1px solid #333;
+        padding: 6px 10px;
+        text-align: left;
+      }
+
+      th {
+        background-color: #eee;
+        text-align: center;
+      }
+    </style>
+  </head>
+
+  <body>
+    <h3>Ekstraksi Fitur Bentuk, Warna, dan Tekstur</h3>
+
+    <canvas id="canvas"></canvas>
+
+    <input type="file" id="fileInput" accept=".jpg,.jpeg,.png,.bmp" />
+    <br />
+    <button id="btnExtract" disabled>Ekstraksi Fitur</button>
+    <button id="btnExtractHSV" disabled>Ekstraksi Fitur (HSV)</button>
+
+    <div id="output"></div>
+
+    <script>
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+      const fileInput = document.getElementById("fileInput");
+      const btnExtract = document.getElementById("btnExtract");
+      const btnExtractHSV = document.getElementById("btnExtractHSV");
+
+      let width = 0;
+      let height = 0;
+
+      // =====================
+      // LOAD IMAGE
+      // =====================
+      fileInput.addEventListener("change", () => {
+        const file = fileInput.files[0];
+        if (!file) return;
+
+        const img = new Image();
+        img.onload = () => {
+          width = img.width;
+          height = img.height;
+          canvas.width = width;
+          canvas.height = height;
+          ctx.drawImage(img, 0, 0);
+          btnExtract.disabled = false;
+          btnExtractHSV.disabled = false;
+        };
+        img.src = URL.createObjectURL(file);
+      });
+
+      btnExtract.addEventListener("click", extractFeatures);
+      btnExtractHSV.addEventListener("click", extractFeaturesHSV);
+
+      // =====================
+      // MAIN PROCESS
+      // =====================
+      function extractFeatures() {
+        const imgData = ctx.getImageData(0, 0, width, height);
+        const gray = toGrayscale(imgData);
+
+        const shape = shapeFeatures(gray);
+        const color = colorFeatures(imgData);
+        const texture = textureFeatures(gray);
+
+        showResult(shape, color, texture);
+      }
+
+      function extractFeaturesHSV() {
+        const imgData = ctx.getImageData(0, 0, width, height);
+        const gray = toGrayscale(imgData);
+
+        const shape = shapeFeatures(gray);
+        const color = colorFeatures(imgData);
+        const colorHSV = colorFeaturesHSV(imgData);
+        const texture = textureFeatures(gray);
+
+        showResult(shape, color, texture, colorHSV);
+      }
+
+      // =====================
+      // GRAYSCALE
+      // =====================
+      function toGrayscale(imgData) {
+        const gray = new Float32Array(width * height);
+        for (let i = 0, j = 0; i < imgData.data.length; i += 4, j++) {
+          const r = imgData.data[i];
+          const g = imgData.data[i + 1];
+          const b = imgData.data[i + 2];
+          gray[j] = 0.299 * r + 0.587 * g + 0.114 * b;
+        }
+        return gray;
+      }
+
+      // =====================
+      // COLOR FEATURES (Mean RGB)
+      // =====================
+      function colorFeatures(imgData) {
+        let r = 0,
+          g = 0,
+          b = 0;
+        const n = width * height;
+
+        for (let i = 0; i < imgData.data.length; i += 4) {
+          r += imgData.data[i];
+          g += imgData.data[i + 1];
+          b += imgData.data[i + 2];
+        }
+
+        return {
+          meanR: (r / n).toFixed(2),
+          meanG: (g / n).toFixed(2),
+          meanB: (b / n).toFixed(2),
+        };
+      }
+
+      // =====================
+      // COLOR FEATURES (Mean HSV)
+      // =====================
+      function rgbToHsv(r, g, b) {
+        r /= 255;
+        g /= 255;
+        b /= 255;
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const d = max - min;
+        let h = 0;
+        if (d !== 0) {
+          if (max === r) {
+            h = ((g - b) / d) % 6;
+          } else if (max === g) {
+            h = (b - r) / d + 2;
+          } else {
+            h = (r - g) / d + 4;
+          }
+          h *= 60;
+          if (h < 0) h += 360;
+        }
+        const s = max === 0 ? 0 : d / max;
+        const v = max;
+        return { h, s, v };
+      }
+
+      function colorFeaturesHSV(imgData) {
+        const data = imgData.data;
+        const n = width * height;
+        let sumS = 0,
+          sumV = 0;
+        let sinSum = 0,
+          cosSum = 0,
+          hueCount = 0;
+
+        for (let i = 0; i < data.length; i += 4) {
+          const { h, s, v } = rgbToHsv(data[i], data[i + 1], data[i + 2]);
+          sumS += s;
+          sumV += v;
+          // Hue tidak bermakna untuk piksel abu-abu (saturasi ~ 0)
+          if (s > 0.05) {
+            const rad = (h * Math.PI) / 180;
+            sinSum += Math.sin(rad);
+            cosSum += Math.cos(rad);
+            hueCount++;
+          }
+        }
+
+        // Circular mean untuk Hue (0-360 derajat)
+        let meanH = 0;
+        if (hueCount > 0) {
+          meanH = (Math.atan2(sinSum, cosSum) * 180) / Math.PI;
+          if (meanH < 0) meanH += 360;
+        }
+
+        return {
+          meanH: meanH.toFixed(2),
+          meanS: ((sumS / n) * 100).toFixed(2),
+          meanV: ((sumV / n) * 100).toFixed(2),
+        };
+      }
+
+      // =====================
+      // SHAPE FEATURES (Area & Perimeter)
+      // =====================
+      function shapeFeatures(gray) {
+        let area = 0;
+        let perimeter = 0;
+        const threshold = 100;
+
+        for (let y = 1; y < height - 1; y++) {
+          for (let x = 1; x < width - 1; x++) {
+            const i = y * width + x;
+            if (gray[i] > threshold) {
+              area++;
+              if (
+                gray[i - 1] <= threshold ||
+                gray[i + 1] <= threshold ||
+                gray[i - width] <= threshold ||
+                gray[i + width] <= threshold
+              ) {
+                perimeter++;
+              }
+            }
+          }
+        }
+
+        return { area, perimeter };
+      }
+
+      // =====================
+      // TEXTURE FEATURES (Simple GLCM)
+      // =====================
+      function textureFeatures(gray) {
+        let contrast = 0;
+        let energy = 0;
+        let homogeneity = 0;
+        let pairs = 0;
+
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width - 1; x++) {
+            const i = y * width + x;
+            const j = i + 1;
+            const diff = gray[i] - gray[j];
+
+            contrast += diff * diff;
+            energy += gray[i] * gray[j];
+            homogeneity += 1 / (1 + Math.abs(diff));
+            pairs++;
+          }
+        }
+
+        return {
+          contrast: (contrast / pairs).toFixed(2),
+          energy: (energy / pairs).toFixed(2),
+          homogeneity: (homogeneity / pairs).toFixed(4),
+        };
+      }
+
+      // =====================
+      // OUTPUT
+      // =====================
+      function showResult(shape, color, texture, colorHSV) {
+        const hsvRows = colorHSV
+          ? `
+          <tr><th colspan="2">Fitur Warna (HSV)</th></tr>
+          <tr><td>Mean H (&deg;)</td><td>${colorHSV.meanH}</td></tr>
+          <tr><td>Mean S (%)</td><td>${colorHSV.meanS}</td></tr>
+          <tr><td>Mean V (%)</td><td>${colorHSV.meanV}</td></tr>
+        `
+          : "";
+
+        document.getElementById("output").innerHTML = `
+        <table>
+          <tr><th colspan="2">Fitur Warna (RGB)</th></tr>
+          <tr><td>Mean R</td><td>${color.meanR}</td></tr>
+          <tr><td>Mean G</td><td>${color.meanG}</td></tr>
+          <tr><td>Mean B</td><td>${color.meanB}</td></tr>
+          ${hsvRows}
+
+          <tr><th colspan="2">Fitur Bentuk</th></tr>
+          <tr><td>Area</td><td>${shape.area}</td></tr>
+          <tr><td>Perimeter</td><td>${shape.perimeter}</td></tr>
+
+          <tr><th colspan="2">Fitur Tekstur</th></tr>
+          <tr><td>Contrast</td><td>${texture.contrast}</td></tr>
+          <tr><td>Energy</td><td>${texture.energy}</td></tr>
+          <tr><td>Homogeneity</td><td>${texture.homogeneity}</td></tr>
+        </table>
+      `;
+      }
+    </script>
+  </body>
+</html>
